@@ -2,7 +2,7 @@
 // @id              idle-cursor-bat
 // @name            Idle Cursor - Smooth Flying Bat
 // @description     Smooth animated white bat replaces idle cursor
-// @version         1.8
+// @version         1.9
 // @author          jprint144
 // @github          https://github.com/jprint144
 // @include         explorer.exe
@@ -17,7 +17,7 @@ Displays an animated white bat with a black outline when the mouse is idle.
 Move the mouse or click to dismiss it. Press Win+Alt+B to toggle animation.
 
 Settings include idle timeout, size, speed, wing movement, floating height,
-outline, opacity, frame rate, fullscreen detection and optional gliding, free flight and blinking.
+outline, opacity, frame rate, fullscreen detection and optional lightning dash and blinking.
 
 ## Cursor safety
 The original cursor remains visible by default. Enable Hide Original Cursor
@@ -56,13 +56,15 @@ Developed with AI assistance.
   $name: Minimum Flight Interval (seconds)
 - emoteIntervalMax: 15
   $name: Maximum Flight Interval (seconds)
-- gliding: true
+- gliding: false
   $name: Gliding
 - freeFlying: true
   $name: Lightning Dash
 - blinking: true
   $name: Natural Eye Blinking
-- flightDistance: 80
+- dashDuration: 800
+  $name: Dash Duration (milliseconds)
+- flightDistance: 150
   $name: Flight Distance (pixels)
 
 - wingMovement: 70
@@ -113,7 +115,8 @@ static std::atomic<bool> randomEmotes{true};
 static std::atomic<int> emoteMin{5}, emoteMax{15};
 static std::atomic<bool> emoteEnabled[2] = {true,true};
 static std::atomic<bool> blinking{true};
-static std::atomic<int> flightDistance{80};
+static std::atomic<int> flightDistance{150};
+static std::atomic<int> dashDuration{800};
 static HANDLE workerThread = nullptr;
 static ULONG_PTR gdiplusToken = 0;
 
@@ -130,13 +133,14 @@ int ClampValue(int v, int lo, int hi) {
 }
 
 void LoadSettings() {
+    dashDuration = ClampValue(Wh_GetIntSetting(L"dashDuration"), 300, 2000);
     randomEmotes = Wh_GetIntSetting(L"randomEmotes") != 0;
     emoteMin = ClampValue(Wh_GetIntSetting(L"emoteIntervalMin"), 1, 120);
     emoteMax = ClampValue(Wh_GetIntSetting(L"emoteIntervalMax"), 1, 120);
     emoteEnabled[0] = Wh_GetIntSetting(L"gliding") != 0;
     emoteEnabled[1] = Wh_GetIntSetting(L"freeFlying") != 0;
     blinking = Wh_GetIntSetting(L"blinking") != 0;
-    flightDistance = ClampValue(Wh_GetIntSetting(L"flightDistance"), 0, 100);
+    flightDistance = ClampValue(Wh_GetIntSetting(L"flightDistance"), 10, 500);
 
     enabled =
         Wh_GetIntSetting(L"enabled") != 0;
@@ -1192,13 +1196,14 @@ DWORD WINAPI BatThread(LPVOID) {
 
                 1000.0;
 
-            const double durations[] = {3.5,0.85};
+            const double durations[] = {3.5,dashDuration.load()/1000.0};
+            static double dashAngle = 0;
             if (!randomEmotes.load()) { currentEmote = -1; nextEmote = elapsed + interval(); }
             if (currentEmote >= 0 && (!emoteEnabled[currentEmote].load() || elapsed-emoteStart >= durations[currentEmote])) { currentEmote = -1; nextEmote = elapsed + interval(); }
             if (randomEmotes.load() && currentEmote < 0 && elapsed >= nextEmote) {
                 int choices[2], count = 0;
                 for (int i=0;i<2;i++) if (emoteEnabled[i].load()) choices[count++] = i;
-                if (count) { currentEmote = choices[std::uniform_int_distribution<int>(0,count-1)(rng)]; emoteStart = elapsed; }
+                if (count) { currentEmote = choices[std::uniform_int_distribution<int>(0,count-1)(rng)]; emoteStart = elapsed; dashAngle = std::uniform_real_distribution<double>(0,2*PI)(rng); }
                 else nextEmote = elapsed + interval();
             }
             double progress = currentEmote < 0 ? 0 : (elapsed-emoteStart)/durations[currentEmote];
@@ -1220,6 +1225,7 @@ DWORD WINAPI BatThread(LPVOID) {
 
                 speed;
 
+            if (currentEmote == 1) phase += 4.0 * PI * progress * std::sin(PI * progress);
             // Natural floating motion
 
             int floating = static_cast<int>(
@@ -1248,11 +1254,11 @@ DWORD WINAPI BatThread(LPVOID) {
 
             if (currentEmote == 1) {
                 double t = progress;
-                double leg = t < 0.5 ? t * 2.0 : (1.0-t)*2.0;
-                double dash = std::sin(PI * leg / 2.0);
+                double reach = std::sin(PI*t);
+                double side = 0.32 * std::sin(2*PI*t) * reach;
                 double distance = flightDistance.load();
-                x += static_cast<int>(distance * dash);
-                y -= static_cast<int>(distance * 0.55 * dash + distance * 0.18 * std::sin(2.0 * PI * t));
+                x += static_cast<int>(distance * (reach*std::cos(dashAngle)-side*std::sin(dashAngle)));
+                y += static_cast<int>(distance * (reach*std::sin(dashAngle)+side*std::cos(dashAngle)));
             } else if (currentEmote == 0) {
                 y += static_cast<int>(flightDistance.load() * 0.35 * std::sin(PI * progress));
             }
