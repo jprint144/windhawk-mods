@@ -2,7 +2,7 @@
 // @id              idle-cursor-bat
 // @name            Idle Cursor - Smooth Flying Bat
 // @description     Smooth animated white bat replaces idle cursor
-// @version         1.6
+// @version         1.7
 // @author          jprint144
 // @github          https://github.com/jprint144
 // @include         explorer.exe
@@ -17,7 +17,7 @@ Displays an animated white bat with a black outline when the mouse is idle.
 Move the mouse or click to dismiss it. Press Win+Alt+B to toggle animation.
 
 Settings include idle timeout, size, speed, wing movement, floating height,
-outline, opacity, frame rate, fullscreen detection and seven optional random emotes.
+outline, opacity, frame rate, fullscreen detection and optional gliding, free flight and blinking.
 
 ## Cursor safety
 The original cursor remains visible by default. Enable Hide Original Cursor
@@ -51,25 +51,19 @@ Developed with AI assistance.
   $name: Outline Thickness (pixels)
 
 - randomEmotes: true
-  $name: Enable Random Emotes
+  $name: Enable Flight Variations
 - emoteIntervalMin: 5
-  $name: Minimum Emote Interval (seconds)
+  $name: Minimum Flight Interval (seconds)
 - emoteIntervalMax: 15
-  $name: Maximum Emote Interval (seconds)
-- wink: true
-  $name: Wink Animation
-- sleepy: true
-  $name: Sleepy Animation
-- dizzy: true
-  $name: Dizzy Animation
-- hanging: true
-  $name: Hanging Animation
-- surprised: true
-  $name: Surprised Animation
-- happy: true
-  $name: Happy Animation
-- curious: true
-  $name: Curious Animation
+  $name: Maximum Flight Interval (seconds)
+- gliding: true
+  $name: Gliding
+- freeFlying: true
+  $name: Free Flying
+- blinking: true
+  $name: Natural Eye Blinking
+- flightDistance: 24
+  $name: Flight Distance (pixels)
 
 - wingMovement: 70
   $name: Wing Movement (%)
@@ -117,7 +111,9 @@ static std::atomic<bool> pauseInFullscreen{true};
 
 static std::atomic<bool> randomEmotes{true};
 static std::atomic<int> emoteMin{5}, emoteMax{15};
-static std::atomic<bool> emoteEnabled[7] = {true,true,true,true,true,true,true};
+static std::atomic<bool> emoteEnabled[2] = {true,true};
+static std::atomic<bool> blinking{true};
+static std::atomic<int> flightDistance{24};
 static HANDLE workerThread = nullptr;
 static ULONG_PTR gdiplusToken = 0;
 
@@ -137,13 +133,10 @@ void LoadSettings() {
     randomEmotes = Wh_GetIntSetting(L"randomEmotes") != 0;
     emoteMin = ClampValue(Wh_GetIntSetting(L"emoteIntervalMin"), 1, 120);
     emoteMax = ClampValue(Wh_GetIntSetting(L"emoteIntervalMax"), 1, 120);
-    emoteEnabled[0] = Wh_GetIntSetting(L"wink") != 0;
-    emoteEnabled[1] = Wh_GetIntSetting(L"sleepy") != 0;
-    emoteEnabled[2] = Wh_GetIntSetting(L"dizzy") != 0;
-    emoteEnabled[3] = Wh_GetIntSetting(L"hanging") != 0;
-    emoteEnabled[4] = Wh_GetIntSetting(L"surprised") != 0;
-    emoteEnabled[5] = Wh_GetIntSetting(L"happy") != 0;
-    emoteEnabled[6] = Wh_GetIntSetting(L"curious") != 0;
+    emoteEnabled[0] = Wh_GetIntSetting(L"gliding") != 0;
+    emoteEnabled[1] = Wh_GetIntSetting(L"freeFlying") != 0;
+    blinking = Wh_GetIntSetting(L"blinking") != 0;
+    flightDistance = ClampValue(Wh_GetIntSetting(L"flightDistance"), 0, 100);
 
     enabled =
         Wh_GetIntSetting(L"enabled") != 0;
@@ -379,15 +372,10 @@ void DrawBat(
 
     const float p = static_cast<float>(progress);
     const float blend = std::sin(static_cast<float>(PI) * p);
-    float angle = 0.0f;
-    if (emote == 2) angle = 360.0f * p;
-    if (emote == 3) angle = 180.0f * (p < 0.25f ? p*4 : p > 0.75f ? (1-p)*4 : 1);
-    if (emote == 6) angle = 18.0f * blend * std::sin(p * 12.56f);
+    float angle = emote == 1 ? 7.0f * blend * std::sin(p * 6.2831853f) : 0.0f;
     g.TranslateTransform(50.0f, 50.0f);
     g.RotateTransform(angle);
-    if (emote == 2 || emote == 3) g.ScaleTransform(1.0f-0.25f*blend, 1.0f-0.25f*blend);
     g.TranslateTransform(-50.0f, -50.0f);
-    if (emote == 4) g.TranslateTransform(0.0f, -6.0f*blend);
     // Natural wing animation
 
     float flap = static_cast<float>(
@@ -410,9 +398,7 @@ void DrawBat(
         wingMovement.load() / 100.0
     );
 
-    if (emote == 1 || emote == 3) { flap *= 1.0f-0.85f*blend; spread *= 1.0f-0.45f*blend; }
-    if (emote == 4) { flap *= 1.0f-blend; spread += (1.0f-spread)*blend; }
-    if (emote == 5) flap *= 1.0f+0.25f*blend;
+    if (emote == 0) { flap *= 1.0f-0.96f*blend; spread += (1.0f-spread)*blend; }
     auto WingX = [&](float x) -> float {
 
         return 50.0f +
@@ -708,9 +694,10 @@ void DrawBat(
     );
 
     float leftH = 3.5f, rightH = 3.5f, eyeW = 3.5f;
-    if (emote == 0) leftH -= 3.0f*blend;
-    if (emote == 1 || emote == 3 || emote == 5) leftH = rightH = 3.5f-2.8f*blend;
-    if (emote == 4) { leftH = rightH = eyeW = 3.5f+1.5f*blend; }
+    if (blinking.load()) {
+        double cycle = std::fmod(GetTickCount64() / 1000.0, 4.7);
+        if (cycle < 0.18) leftH = rightH = 3.5f - 2.9f * static_cast<float>(std::sin(PI * cycle / 0.18));
+    }
     g.FillEllipse(&eyes, 46.25f-eyeW/2, 42.75f-leftH/2, eyeW, leftH);
     g.FillEllipse(&eyes, 53.75f-eyeW/2, 42.75f-rightH/2, eyeW, rightH);
 
@@ -1204,12 +1191,12 @@ DWORD WINAPI BatThread(LPVOID) {
 
                 1000.0;
 
-            const double durations[] = {1,3,2,4,1,2,3};
+            const double durations[] = {3.5,5.0};
             if (!randomEmotes.load()) { currentEmote = -1; nextEmote = elapsed + interval(); }
             if (currentEmote >= 0 && (!emoteEnabled[currentEmote].load() || elapsed-emoteStart >= durations[currentEmote])) { currentEmote = -1; nextEmote = elapsed + interval(); }
             if (randomEmotes.load() && currentEmote < 0 && elapsed >= nextEmote) {
-                int choices[7], count = 0;
-                for (int i=0;i<7;i++) if (emoteEnabled[i].load()) choices[count++] = i;
+                int choices[2], count = 0;
+                for (int i=0;i<2;i++) if (emoteEnabled[i].load()) choices[count++] = i;
                 if (count) { currentEmote = choices[std::uniform_int_distribution<int>(0,count-1)(rng)]; emoteStart = elapsed; }
                 else nextEmote = elapsed + interval();
             }
@@ -1258,6 +1245,14 @@ DWORD WINAPI BatThread(LPVOID) {
 
                 floating;
 
+            if (currentEmote == 1) {
+                double envelope = std::sin(PI * progress);
+                double distance = flightDistance.load();
+                x += static_cast<int>(distance * envelope * std::sin(2.0 * PI * progress));
+                y -= static_cast<int>(distance * 0.65 * envelope);
+            } else if (currentEmote == 0) {
+                y += static_cast<int>(flightDistance.load() * 0.35 * std::sin(PI * progress));
+            }
             if (RenderBat(
 
                 hwnd,
