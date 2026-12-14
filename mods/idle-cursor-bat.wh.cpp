@@ -2,7 +2,7 @@
 // @id              idle-cursor-bat
 // @name            Idle Cursor - Smooth Flying Bat
 // @description     Smooth animated white bat replaces idle cursor
-// @version         1.5
+// @version         1.6
 // @author          jprint144
 // @github          https://github.com/jprint144
 // @include         explorer.exe
@@ -17,7 +17,7 @@ Displays an animated white bat with a black outline when the mouse is idle.
 Move the mouse or click to dismiss it. Press Win+Alt+B to toggle animation.
 
 Settings include idle timeout, size, speed, wing movement, floating height,
-outline, opacity, frame rate and fullscreen detection.
+outline, opacity, frame rate, fullscreen detection and seven optional random emotes.
 
 ## Cursor safety
 The original cursor remains visible by default. Enable Hide Original Cursor
@@ -48,7 +48,28 @@ Developed with AI assistance.
   $name: Floating Height (pixels)
 
 - outlineWidth: 2
-  $name: Outline Thickness
+  $name: Outline Thickness (pixels)
+
+- randomEmotes: true
+  $name: Enable Random Emotes
+- emoteIntervalMin: 5
+  $name: Minimum Emote Interval (seconds)
+- emoteIntervalMax: 15
+  $name: Maximum Emote Interval (seconds)
+- wink: true
+  $name: Wink Animation
+- sleepy: true
+  $name: Sleepy Animation
+- dizzy: true
+  $name: Dizzy Animation
+- hanging: true
+  $name: Hanging Animation
+- surprised: true
+  $name: Surprised Animation
+- happy: true
+  $name: Happy Animation
+- curious: true
+  $name: Curious Animation
 
 - wingMovement: 70
   $name: Wing Movement (%)
@@ -71,6 +92,7 @@ Developed with AI assistance.
 #include <gdiplus.h>
 #include <cmath>
 #include <atomic>
+#include <random>
 
 using namespace Gdiplus;
 
@@ -93,6 +115,9 @@ static std::atomic<int> maxFps{60};
 static std::atomic<bool> hideOriginalCursor{false};
 static std::atomic<bool> pauseInFullscreen{true};
 
+static std::atomic<bool> randomEmotes{true};
+static std::atomic<int> emoteMin{5}, emoteMax{15};
+static std::atomic<bool> emoteEnabled[7] = {true,true,true,true,true,true,true};
 static HANDLE workerThread = nullptr;
 static ULONG_PTR gdiplusToken = 0;
 
@@ -109,6 +134,16 @@ int ClampValue(int v, int lo, int hi) {
 }
 
 void LoadSettings() {
+    randomEmotes = Wh_GetIntSetting(L"randomEmotes") != 0;
+    emoteMin = ClampValue(Wh_GetIntSetting(L"emoteIntervalMin"), 1, 120);
+    emoteMax = ClampValue(Wh_GetIntSetting(L"emoteIntervalMax"), 1, 120);
+    emoteEnabled[0] = Wh_GetIntSetting(L"wink") != 0;
+    emoteEnabled[1] = Wh_GetIntSetting(L"sleepy") != 0;
+    emoteEnabled[2] = Wh_GetIntSetting(L"dizzy") != 0;
+    emoteEnabled[3] = Wh_GetIntSetting(L"hanging") != 0;
+    emoteEnabled[4] = Wh_GetIntSetting(L"surprised") != 0;
+    emoteEnabled[5] = Wh_GetIntSetting(L"happy") != 0;
+    emoteEnabled[6] = Wh_GetIntSetting(L"curious") != 0;
 
     enabled =
         Wh_GetIntSetting(L"enabled") != 0;
@@ -320,7 +355,9 @@ bool IsFullscreen() {
 void DrawBat(
     Graphics& g,
     int size,
-    double phase
+    double phase,
+    int emote,
+    double progress
 ) {
 
     g.SetSmoothingMode(
@@ -340,6 +377,17 @@ void DrawBat(
         size / 100.0f
     );
 
+    const float p = static_cast<float>(progress);
+    const float blend = std::sin(static_cast<float>(PI) * p);
+    float angle = 0.0f;
+    if (emote == 2) angle = 360.0f * p;
+    if (emote == 3) angle = 180.0f * (p < 0.25f ? p*4 : p > 0.75f ? (1-p)*4 : 1);
+    if (emote == 6) angle = 18.0f * blend * std::sin(p * 12.56f);
+    g.TranslateTransform(50.0f, 50.0f);
+    g.RotateTransform(angle);
+    if (emote == 2 || emote == 3) g.ScaleTransform(1.0f-0.25f*blend, 1.0f-0.25f*blend);
+    g.TranslateTransform(-50.0f, -50.0f);
+    if (emote == 4) g.TranslateTransform(0.0f, -6.0f*blend);
     // Natural wing animation
 
     float flap = static_cast<float>(
@@ -362,6 +410,9 @@ void DrawBat(
         wingMovement.load() / 100.0
     );
 
+    if (emote == 1 || emote == 3) { flap *= 1.0f-0.85f*blend; spread *= 1.0f-0.45f*blend; }
+    if (emote == 4) { flap *= 1.0f-blend; spread += (1.0f-spread)*blend; }
+    if (emote == 5) flap *= 1.0f+0.25f*blend;
     auto WingX = [&](float x) -> float {
 
         return 50.0f +
@@ -616,7 +667,7 @@ void DrawBat(
         ),
 
         static_cast<REAL>(
-            outlineWidth.load()
+            outlineWidth.load() * 100.0f / size
         )
     );
 
@@ -656,27 +707,13 @@ void DrawBat(
         )
     );
 
-    g.FillEllipse(
+    float leftH = 3.5f, rightH = 3.5f, eyeW = 3.5f;
+    if (emote == 0) leftH -= 3.0f*blend;
+    if (emote == 1 || emote == 3 || emote == 5) leftH = rightH = 3.5f-2.8f*blend;
+    if (emote == 4) { leftH = rightH = eyeW = 3.5f+1.5f*blend; }
+    g.FillEllipse(&eyes, 46.25f-eyeW/2, 42.75f-leftH/2, eyeW, leftH);
+    g.FillEllipse(&eyes, 53.75f-eyeW/2, 42.75f-rightH/2, eyeW, rightH);
 
-        &eyes,
-
-        44.5f,
-        41.0f,
-
-        3.5f,
-        3.5f
-    );
-
-    g.FillEllipse(
-
-        &eyes,
-
-        52.0f,
-        41.0f,
-
-        3.5f,
-        3.5f
-    );
 }
 
 // =====================================
@@ -693,7 +730,9 @@ bool RenderBat(
 
     int size,
 
-    double phase
+    double phase,
+    int emote,
+    double progress
 
 ) {
 
@@ -790,7 +829,7 @@ bool RenderBat(
         DrawBat(
             g,
             size,
-            phase
+            phase, emote, progress
         );
 
         g.Flush(
@@ -1149,9 +1188,14 @@ DWORD WINAPI BatThread(LPVOID) {
 
         if (show) {
 
+            static std::mt19937 rng(GetTickCount());
+            static double nextEmote = 0, emoteStart = 0;
+            static int currentEmote = -1;
+            auto interval = [&]() { int lo = emoteMin.load(), hi = emoteMax.load(); return std::uniform_real_distribution<double>(lo, hi < lo ? lo : hi)(rng); };
             if (!visible) {
-
                 animationStart = now;
+                currentEmote = -1;
+                nextEmote = interval();
             }
 
             double elapsed =
@@ -1160,6 +1204,16 @@ DWORD WINAPI BatThread(LPVOID) {
 
                 1000.0;
 
+            const double durations[] = {1,3,2,4,1,2,3};
+            if (!randomEmotes.load()) { currentEmote = -1; nextEmote = elapsed + interval(); }
+            if (currentEmote >= 0 && (!emoteEnabled[currentEmote].load() || elapsed-emoteStart >= durations[currentEmote])) { currentEmote = -1; nextEmote = elapsed + interval(); }
+            if (randomEmotes.load() && currentEmote < 0 && elapsed >= nextEmote) {
+                int choices[7], count = 0;
+                for (int i=0;i<7;i++) if (emoteEnabled[i].load()) choices[count++] = i;
+                if (count) { currentEmote = choices[std::uniform_int_distribution<int>(0,count-1)(rng)]; emoteStart = elapsed; }
+                else nextEmote = elapsed + interval();
+            }
+            double progress = currentEmote < 0 ? 0 : (elapsed-emoteStart)/durations[currentEmote];
             double speed =
 
                 animationSpeed.load() /
@@ -1214,7 +1268,7 @@ DWORD WINAPI BatThread(LPVOID) {
 
                 size,
 
-                phase
+                phase, currentEmote, progress
 
             )) {
 
