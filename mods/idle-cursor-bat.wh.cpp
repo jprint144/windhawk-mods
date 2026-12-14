@@ -2,7 +2,7 @@
 // @id              idle-cursor-bat
 // @name            Idle Cursor - Smooth Flying Bat
 // @description     Smooth animated white bat replaces idle cursor
-// @version         1.7
+// @version         1.8
 // @author          jprint144
 // @github          https://github.com/jprint144
 // @include         explorer.exe
@@ -59,10 +59,10 @@ Developed with AI assistance.
 - gliding: true
   $name: Gliding
 - freeFlying: true
-  $name: Free Flying
+  $name: Lightning Dash
 - blinking: true
   $name: Natural Eye Blinking
-- flightDistance: 24
+- flightDistance: 80
   $name: Flight Distance (pixels)
 
 - wingMovement: 70
@@ -113,7 +113,7 @@ static std::atomic<bool> randomEmotes{true};
 static std::atomic<int> emoteMin{5}, emoteMax{15};
 static std::atomic<bool> emoteEnabled[2] = {true,true};
 static std::atomic<bool> blinking{true};
-static std::atomic<int> flightDistance{24};
+static std::atomic<int> flightDistance{80};
 static HANDLE workerThread = nullptr;
 static ULONG_PTR gdiplusToken = 0;
 
@@ -398,6 +398,7 @@ void DrawBat(
         wingMovement.load() / 100.0
     );
 
+    if (emote == 1) { flap = static_cast<float>(std::sin(phase * 2.5) * 12.0 * wingMovement.load()/100.0); }
     if (emote == 0) { flap *= 1.0f-0.96f*blend; spread += (1.0f-spread)*blend; }
     auto WingX = [&](float x) -> float {
 
@@ -1191,7 +1192,7 @@ DWORD WINAPI BatThread(LPVOID) {
 
                 1000.0;
 
-            const double durations[] = {3.5,5.0};
+            const double durations[] = {3.5,0.85};
             if (!randomEmotes.load()) { currentEmote = -1; nextEmote = elapsed + interval(); }
             if (currentEmote >= 0 && (!emoteEnabled[currentEmote].load() || elapsed-emoteStart >= durations[currentEmote])) { currentEmote = -1; nextEmote = elapsed + interval(); }
             if (randomEmotes.load() && currentEmote < 0 && elapsed >= nextEmote) {
@@ -1246,10 +1247,12 @@ DWORD WINAPI BatThread(LPVOID) {
                 floating;
 
             if (currentEmote == 1) {
-                double envelope = std::sin(PI * progress);
+                double t = progress;
+                double leg = t < 0.5 ? t * 2.0 : (1.0-t)*2.0;
+                double dash = std::sin(PI * leg / 2.0);
                 double distance = flightDistance.load();
-                x += static_cast<int>(distance * envelope * std::sin(2.0 * PI * progress));
-                y -= static_cast<int>(distance * 0.65 * envelope);
+                x += static_cast<int>(distance * dash);
+                y -= static_cast<int>(distance * 0.55 * dash + distance * 0.18 * std::sin(2.0 * PI * t));
             } else if (currentEmote == 0) {
                 y += static_cast<int>(flightDistance.load() * 0.35 * std::sin(PI * progress));
             }
